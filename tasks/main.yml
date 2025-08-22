@@ -1,0 +1,51 @@
+- name: Check if tailscale is installed and running
+  command: tailscale status
+  register: tailscale_status
+  changed_when: false
+  failed_when: false
+  check_mode: no
+
+- name: Check if TS certificate exists
+  ansible.builtin.stat:
+    path: /opt/tailscale/ts.cert
+  register: tailscale_cert
+
+- name: Install Tailscale
+  ansible.builtin.shell:
+    cmd: curl -fsSL https://tailscale.com/install.sh | sh
+  retries: 3
+  delay: 1
+  register: install_ts_result
+  until: install_ts_result.rc == 0
+  when: tailscale_status.rc != 0 | bool
+
+- name: Join node to tailscale
+  ansible.builtin.shell:
+    cmd: tailscale up --auth-key={{ tailscale_join_key }}
+  retries: 3
+  delay: 1
+  register: join_ts_result
+  until: join_ts_result.rc == 0
+  when: tailscale_status.rc != 0 | bool
+
+- name: Allow access for caddy
+  ansible.builtin.lineinfile:
+    path: /etc/default/tailscaled
+    state: present
+    line: TS_PERMIT_CERT_UID=caddy
+
+- name: Create Directories
+  become: true
+  ansible.builtin.file:
+    path: /opt/tailscale
+    recurse: true
+    state: directory
+
+- name: Create TS certificate
+  ansible.builtin.shell:
+    cmd: tailscale cert --cert-file /opt/tailscale/ts.cert --key-file /opt/tailscale/ts.key {{ tailscale_domain }}
+  when: not tailscale_cert.stat.exists
+  retries: 3
+  delay: 1
+  register: create_certificate_result
+  until: create_certificate_result.rc == 0
